@@ -76,6 +76,25 @@ import { NaturalLanguageCompliance } from '@grc-claw/natural-language-compliance
 import { ComplianceAutomationMarketplace } from '@grc-claw/compliance-automation-marketplace';
 import { RealTimeComplianceMonitor } from '@grc-claw/real-time-compliance-monitor';
 
+import {
+  initBilling,
+  isBillingEnabled,
+  checkEntitlement,
+  requireEntitlement,
+  ensureStripeCustomer,
+  createCheckoutSession,
+  createCustomerPortalSession,
+  handleStripeWebhook,
+  setSubscriptionTier,
+  listSubscriptions,
+  getSubscription,
+  getCustomerId,
+  TIER_LIMITS,
+  TIER_FEATURES,
+  type SubscriptionTier,
+  type EntitlementCheck,
+} from './billing.js';
+
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 1 * 1024 * 1024;
 
@@ -170,6 +189,23 @@ export function createGateway(config: GatewayConfig, persistence?: PersistenceLa
 
   // Create a default tenant for backward compatibility
   const defaultTenant = rbacEngine.createTenant('default');
+
+  // ─── Billing & Entitlements ─────────────────────────────────────────
+  initBilling({
+    stripeSecretKey: process.env.STRIPE_SECRET_KEY,
+    webhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
+    successUrl: process.env.STRIPE_SUCCESS_URL,
+    cancelUrl: process.env.STRIPE_CANCEL_URL,
+    baseUrl: `http://${config.host}:${config.port}`,
+  });
+
+  function checkTenantEntitlement(tenantId: string, feature: string): EntitlementCheck {
+    return checkEntitlement(tenantId, feature);
+  }
+
+  function requireTenantEntitlement(feature: string) {
+    return (tenantId: string): EntitlementCheck => requireEntitlement(feature)(tenantId);
+  }
 
   // ─── Terraform Provider (IaC for GRC resources) ─────────────────────
   const terraformProvider = new TerraformProvider();
@@ -3303,6 +3339,159 @@ export function createGateway(config: GatewayConfig, persistence?: PersistenceLa
       const alerts = realTimeMonitor.alertEngine.getAlerts();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, alerts, count: alerts.length }));
+      return;
+    }
+
+    // ─── Billing & Entitlements ───────────────────────────────────────
+    if (path === '/api/billing/tiers' && req.method === 'GET') {
+      const tiers = Object.entries(TIER_LIMITS).map(([tier, limits]) => ({
+        tier: tier as SubscriptionTier,
+        features: TIER_FEATURES[tier as SubscriptionTier],
+        limits: limits,
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, tiers, billingEnabled: isBillingEnabled() }));
+      return;
+    }
+
+    if (path === '/api/billing/subscription' && req.method === 'GET') {
+      if (!authOk(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'unauthorized' })); return; }
+      const gwReq = req as GatewayRequest;
+      const tenantId = gwReq.tenantContext?.tenantId ?? defaultTenant.id;
+      const sub = getSubscription(tenantId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, subscription: sub, customerId: getCustomerId(tenantId) }));
+      return;
+    }
+
+    if (path === '/api/billing/checkout' && req.method === 'POST') {
+      if (!authOk(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'unauthorized' })); return; }
+      const gwReq = req as GatewayRequest;
+      const tenantId = gwReq.tenantContext?.tenantId ?? defaultTenant.id;
+      let body: Record<string, unknown>;
+      try {
+        body = await readJson(req);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'invalid_body';
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
+        return;
+      }
+      const tier = String(body.tier ?? 'pro') as SubscriptionTier;
+      if (!['free', 'pro', 'enterprise'].includes(tier)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_tier', validTiers: ['free', 'pro', 'enterprise'] }));
+        return;
+      }
+      try {
+        const session = await createCheckoutSession(tenantId, tier, `http://${config.host}:${config.port}`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, sessionId: session.sessionId, url: session.url }));
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
+      }
+      return;
+    }
+
+    if (path === '/api/billing/portal' && req.method === 'POST') {
+      if (!authOk(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'unauthorized' })); return; }
+      const gwReq = req as GatewayRequest;
+      const tenantId = gwReq.tenantContext?.tenantId ?? defaultTenant.id;
+      try {
+        const session = await createCustomerPortalSession(tenantId, `http://${config.host}:${config.port}`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, url: session.url }));
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
+      }
+      return;
+    }
+
+    if (path === '/api/billing/webhook' && req.method === 'POST') {
+      // Webhook endpoint does not use authOk — Stripe signs with webhook secret
+      let body: Buffer[] = [];
+      let totalBytes = 0;
+      for await (const chunk of req) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'request_body_too_large' }));
+          return;
+        }
+        body.push(chunk);
+      }
+      const signature = req.headers['stripe-signature'] as string | undefined;
+      if (!signature) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'missing_stripe_signature' }));
+        return;
+      }
+      try {
+        const event = await handleStripeWebhook(Buffer.concat(body), signature);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, received: event.type, tenantId: event.tenantId, tier: event.tier, status: event.status }));
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
+      }
+      return;
+    }
+
+    if (path === '/api/billing/entitlements' && req.method === 'GET') {
+      if (!authOk(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'unauthorized' })); return; }
+      const gwReq = req as GatewayRequest;
+      const tenantId = gwReq.tenantContext?.tenantId ?? defaultTenant.id;
+      const features = [
+        'frameworks:read', 'frameworks:write',
+        'evidence:read', 'evidence:write',
+        'policies:read', 'policies:write', 'policies:approve',
+        'controls:read', 'controls:write',
+        'dashboard:realtime', 'dashboard:alerts',
+        'agent:invoke:read', 'agent:invoke:write',
+        'agent:policy-firewall', 'audit:trail',
+        'integrations:connect', 'marketplace:packs',
+      ];
+      const entitlements = features.map((f) => checkEntitlement(tenantId, f));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, tenantId, entitlements, tier: getSubscription(tenantId).tier }));
+      return;
+    }
+
+    if (path.match(/^\/api\/billing\/admin\/set-tier$/) && req.method === 'POST') {
+      if (!authOk(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'unauthorized' })); return; }
+      const gwReq = req as GatewayRequest;
+      const tenantId = gwReq.tenantContext?.tenantId ?? defaultTenant.id;
+      let body: Record<string, unknown>;
+      try {
+        body = await readJson(req);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'invalid_body';
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
+        return;
+      }
+      const tier = String(body.tier ?? '') as SubscriptionTier;
+      if (!['free', 'pro', 'enterprise'].includes(tier)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_tier', validTiers: ['free', 'pro', 'enterprise'] }));
+        return;
+      }
+      const sub = setSubscriptionTier(tenantId, tier);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, subscription: sub }));
+      return;
+    }
+
+    if (path.match(/^\/api\/billing\/admin\/subscriptions$/) && req.method === 'GET') {
+      if (!authOk(req)) { res.writeHead(401); res.end(JSON.stringify({ error: 'unauthorized' })); return; }
+      const subs = listSubscriptions();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, subscriptions: subs, count: subs.length }));
       return;
     }
 
