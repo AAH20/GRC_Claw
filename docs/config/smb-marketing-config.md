@@ -91,7 +91,7 @@ All available configuration options with their default values:
 | `integrations.meta.timeout` | `30` |
 | `integrations.meta.rate_limit_per_hour` | `200` |
 | `integrations.google_ads.enabled` | `True` |
-| `integrations.google_ads.api_version` | `v14` |
+| `integrations.google_ads.api_version` | `v26` |
 | `integrations.google_ads.base_url` | `https://googleads.googleapis.com` |
 | `integrations.google_ads.timeout` | `30` |
 | `integrations.google_ads.rate_limit_per_hour` | `1000` |

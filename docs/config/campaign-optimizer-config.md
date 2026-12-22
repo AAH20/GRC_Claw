@@ -85,7 +85,7 @@ All available configuration options with their default values:
 | `integrations.meta.rate_limit_per_hour` | `200` |
 | `integrations.meta.timeout_seconds` | `30` |
 | `integrations.meta.retry_attempts` | `3` |
-| `integrations.google.api_version` | `v17` |
+| `integrations.google.api_version` | `v26` |
 | `integrations.google.base_url` | `https://googleads.googleapis.com` |
 | `integrations.google.rate_limit_per_minute` | `100` |
 | `integrations.google.timeout_seconds` | `30` |

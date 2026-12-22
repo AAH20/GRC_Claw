@@ -163,7 +163,7 @@ class TestGoogleAdsClient:
     async def test_get_campaigns(self, client: GoogleAdsClient) -> None:
         """Test getting campaigns from Google Ads API."""
         respx.post(
-            "https://googleads.googleapis.com/v17/customers/1234567890/googleAds:search"
+            "https://googleads.googleapis.com/v26/customers/1234567890/googleAds:search"
         ).mock(
             return_value=httpx.Response(
                 200,
@@ -189,7 +189,7 @@ class TestGoogleAdsClient:
     async def test_get_campaign_metrics(self, client: GoogleAdsClient) -> None:
         """Test getting campaign metrics."""
         respx.post(
-            "https://googleads.googleapis.com/v17/customers/1234567890/googleAds:search"
+            "https://googleads.googleapis.com/v26/customers/1234567890/googleAds:search"
         ).mock(
             return_value=httpx.Response(
                 200,
