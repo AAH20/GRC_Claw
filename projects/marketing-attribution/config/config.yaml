@@ -65,7 +65,7 @@ agents:
 integrations:
   google_ads:
     enabled: true
-    api_version: "v14"
+    api_version: "v26"
     developer_token: "${GOOGLE_ADS_DEVELOPER_TOKEN}"
     client_id: "${GOOGLE_ADS_CLIENT_ID}"
     client_secret: "${GOOGLE_ADS_CLIENT_SECRET}"

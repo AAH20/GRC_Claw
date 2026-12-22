@@ -81,7 +81,7 @@ All available configuration options with their default values:
 | `agents.realtime_dashboards.update_interval_seconds` | `30` |
 | `agents.realtime_dashboards.max_connections` | `100` |
 | `integrations.google_ads.enabled` | `True` |
-| `integrations.google_ads.api_version` | `v14` |
+| `integrations.google_ads.api_version` | `v26` |
 | `integrations.google_ads.developer_token` | `${GOOGLE_ADS_DEVELOPER_TOKEN}` |
 | `integrations.google_ads.client_id` | `${GOOGLE_ADS_CLIENT_ID}` |
 | `integrations.google_ads.client_secret` | `${GOOGLE_ADS_CLIENT_SECRET}` |

@@ -18,7 +18,7 @@ class GoogleAdsClient:
     for campaign management, keyword targeting, and performance reporting.
     """
 
-    BASE_URL = "https://googleads.googleapis.com/v17"
+    BASE_URL = "https://googleads.googleapis.com/v26"
 
     def __init__(
         self,

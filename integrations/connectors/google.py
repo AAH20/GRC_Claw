@@ -18,7 +18,7 @@ class GoogleAdsConnector(BaseConnector):
     Uses OAuth 2.0 for authentication.
     """
 
-    DEFAULT_BASE_URL = "https://googleads.googleapis.com/v14"
+    DEFAULT_BASE_URL = "https://googleads.googleapis.com/v26"
     DEVELOPER_TOKEN_HEADER = "developer-token"
     LOGIN_CUSTOMER_ID_HEADER = "login-customer-id"
 
@@ -139,14 +139,14 @@ class GoogleAdsConnector(BaseConnector):
                 campaign.status,
                 campaign.advertising_channel_type,
                 campaign.bidding_strategy_type,
-                campaign.start_date,
-                campaign.end_date
+                campaign.start_date_time,
+                campaign.end_date_time
             FROM campaign
-            ORDER BY campaign.id
         """
         if campaign_ids:
             ids_str = ", ".join(campaign_ids)
             query += f" WHERE campaign.id IN ({ids_str})"
+        query += " ORDER BY campaign.id"
 
         return await self._search_stream(customer_id, query)
 

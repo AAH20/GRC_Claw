@@ -83,7 +83,7 @@ integrations:
 
   google_ads:
     enabled: true
-    api_version: "v14"
+    api_version: "v26"
     base_url: "https://googleads.googleapis.com"
     timeout: 30
     rate_limit_per_hour: 1000

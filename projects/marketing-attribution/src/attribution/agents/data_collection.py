@@ -76,7 +76,7 @@ class BaseDataCollector(ABC):
 class GoogleAdsCollector(BaseDataCollector):
     """Collector for Google Ads data."""
 
-    BASE_URL = "https://googleads.googleapis.com/v14"
+    BASE_URL = "https://googleads.googleapis.com/v26"
 
     def __init__(
         self,
